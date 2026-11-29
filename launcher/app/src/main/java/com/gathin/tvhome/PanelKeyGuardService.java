@@ -33,24 +33,47 @@ public class PanelKeyGuardService extends AccessibilityService {
             if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
                 screenOnAt = SystemClock.elapsedRealtime();
                 remoteSinceScreenOn = false;
+                Log.i(TAG, "screen on");
             }
+        }
+    };
+
+    /**
+     * adb shell am broadcast -a com.bolfaa.anistv.PANEL_GUARD_TEST_SLEEP: runs the same back-to-sleep action as a
+     * panel wake, to check it on a TV whose panel cannot be pressed on demand. Only senders holding DUMP (the adb
+     * shell, not ordinary apps) can trigger it.
+     */
+    static final String ACTION_TEST_SLEEP = "com.bolfaa.anistv.PANEL_GUARD_TEST_SLEEP";
+
+    private final BroadcastReceiver testReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            Log.i(TAG, "test: back to sleep");
+            performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
         }
     };
 
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
-        IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
-        registerReceiver(screenReceiver, filter);
+        registerReceiver(screenReceiver, new IntentFilter(Intent.ACTION_SCREEN_ON));
+        IntentFilter test = new IntentFilter(ACTION_TEST_SLEEP);
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(testReceiver, test, android.Manifest.permission.DUMP, null, Context.RECEIVER_EXPORTED);
+        } else {
+            registerReceiver(testReceiver, test, android.Manifest.permission.DUMP, null);
+        }
         Log.i(TAG, "connected");
     }
 
     @Override
     public void onDestroy() {
-        try {
-            unregisterReceiver(screenReceiver);
-        } catch (IllegalArgumentException ignored) {
-            // never registered
+        for (BroadcastReceiver r : new BroadcastReceiver[]{screenReceiver, testReceiver}) {
+            try {
+                unregisterReceiver(r);
+            } catch (IllegalArgumentException ignored) {
+                // never registered
+            }
         }
         super.onDestroy();
     }
