@@ -254,5 +254,19 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/input_key_service" />
         </service>
+
+        <!-- Анис ТВ: swallows the faulty front-panel keypad and puts the TV back to sleep when it wakes it. -->
+        <service
+            android:name=".PanelKeyGuardService"
+            android:exported="false"
+            android:label="@string/panel_key_guard_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/panel_key_guard" />
+        </service>
     </application>
 </manifest>

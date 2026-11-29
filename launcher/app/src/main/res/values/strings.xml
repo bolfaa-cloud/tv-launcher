@@ -75,6 +75,8 @@
     <string name="off">Off</string>
     <string name="enable">Enable</string>
     <string name="input_key_service_description">Opens the input switcher when the remote\'s Input button is pressed.</string>
+    <string name="panel_key_guard_label" translatable="false">Анис ТВ: защита от кнопок корпуса</string>
+    <string name="panel_key_guard_description" translatable="false">Игнорирует кнопки на корпусе телевизора и выключает ТВ обратно, если его разбудили они, а не пульт.</string>
     <string name="home_key_name">Home button</string>
     <string name="home_key_description">Makes the remote\'s Home button open this launcher.</string>
     <string name="card_prompt_title">New card from %1$s</string>
