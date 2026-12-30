@@ -1,11 +1,15 @@
 package com.gathin.tvhome;
 
 import android.accessibilityservice.AccessibilityService;
+import android.app.Activity;
+import android.app.Application;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.os.SystemClock;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -15,24 +19,41 @@ import android.view.accessibility.AccessibilityEvent;
  * Анис ТВ: guard against a faulty front-panel keypad ("MTK TV KEYPAD") that presses MENU on its own.
  *
  * Every key from the panel is swallowed, so phantom presses open nothing. A panel press while the screen is off
- * still wakes the TV (the system decides that before any app sees the key), so when the TV has just woken up and
- * the first thing to arrive is a panel key rather than one from the remote, the guard puts the TV straight back to
- * sleep. The panel's power button is unaffected: the system handles power itself and never passes it here.
+ * still wakes the TV: the system decides that before any app sees the key, and an app cannot tell such a wake from
+ * the remote's power button. Going straight back to sleep therefore fought the viewer (and flapped every few seconds
+ * once the keypad pressed non-stop). So the TV goes back to sleep only when nobody is there: IDLE_MS after it woke,
+ * with a panel key seen, no key from any other device, and the launcher still on screen rather than an app.
  */
 public class PanelKeyGuardService extends AccessibilityService {
     private static final String TAG = "PanelKeyGuard";
-    /** How long after the screen comes on a panel key still counts as the one that woke the TV. */
-    static final long WAKE_WINDOW_MS = 20_000L;
+    /** How long the TV stays on, untouched and on the launcher, before a panel wake is undone. */
+    static final long IDLE_MS = 5 * 60_000L;
 
-    private long screenOnAt;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable idleCheck = this::sleepIfNobodyIsThere;
     private boolean remoteSinceScreenOn;
+    private boolean panelSinceScreenOn;
+    /** One of the launcher's own screens (Home, the clock) is in front; false until one is seen to resume. */
+    private boolean launcherInFront;
+
+    private final Application.ActivityLifecycleCallbacks screens = new Application.ActivityLifecycleCallbacks() {
+        @Override public void onActivityResumed(Activity a) { launcherInFront = true; }
+        @Override public void onActivityPaused(Activity a) { launcherInFront = false; }
+        @Override public void onActivityCreated(Activity a, Bundle b) { }
+        @Override public void onActivityStarted(Activity a) { }
+        @Override public void onActivityStopped(Activity a) { }
+        @Override public void onActivitySaveInstanceState(Activity a, Bundle b) { }
+        @Override public void onActivityDestroyed(Activity a) { }
+    };
 
     private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
+            handler.removeCallbacks(idleCheck);
             if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
-                screenOnAt = SystemClock.elapsedRealtime();
                 remoteSinceScreenOn = false;
+                panelSinceScreenOn = false;
+                handler.postDelayed(idleCheck, IDLE_MS);
                 Log.i(TAG, "screen on");
             }
         }
@@ -56,7 +77,10 @@ public class PanelKeyGuardService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
-        registerReceiver(screenReceiver, new IntentFilter(Intent.ACTION_SCREEN_ON));
+        IntentFilter screen = new IntentFilter(Intent.ACTION_SCREEN_ON);
+        screen.addAction(Intent.ACTION_SCREEN_OFF);
+        registerReceiver(screenReceiver, screen);
+        getApplication().registerActivityLifecycleCallbacks(screens);
         IntentFilter test = new IntentFilter(ACTION_TEST_SLEEP);
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             registerReceiver(testReceiver, test, android.Manifest.permission.DUMP, null, Context.RECEIVER_EXPORTED);
@@ -68,6 +92,8 @@ public class PanelKeyGuardService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        handler.removeCallbacks(idleCheck);
+        getApplication().unregisterActivityLifecycleCallbacks(screens);
         for (BroadcastReceiver r : new BroadcastReceiver[]{screenReceiver, testReceiver}) {
             try {
                 unregisterReceiver(r);
@@ -83,9 +109,11 @@ public class PanelKeyGuardService extends AccessibilityService {
         return deviceName != null && deviceName.toUpperCase(java.util.Locale.ROOT).contains("KEYPAD");
     }
 
-    /** True when a panel key arriving now should put the TV back to sleep. */
-    static boolean shouldSleep(long now, long screenOnAt, boolean remoteSinceScreenOn) {
-        return screenOnAt > 0 && !remoteSinceScreenOn && now - screenOnAt >= 0 && now - screenOnAt < WAKE_WINDOW_MS;
+    private void sleepIfNobodyIsThere() {
+        boolean sleep = panelSinceScreenOn && !remoteSinceScreenOn && launcherInFront;
+        Log.i(TAG, "idle check: panel=" + panelSinceScreenOn + " remote=" + remoteSinceScreenOn
+                + " launcher=" + launcherInFront + " sleep=" + sleep);
+        if (sleep) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
     }
 
     @Override
@@ -96,15 +124,9 @@ public class PanelKeyGuardService extends AccessibilityService {
             if (event.getAction() == KeyEvent.ACTION_DOWN) remoteSinceScreenOn = true;
             return false;
         }
-        long now = SystemClock.elapsedRealtime();
-        Log.i(TAG, "panel key " + KeyEvent.keyCodeToString(event.getKeyCode()) + " action=" + event.getAction()
-                + " " + (now - screenOnAt) + " ms after screen on, remote=" + remoteSinceScreenOn);
-        if (shouldSleep(now, screenOnAt, remoteSinceScreenOn)) {
-            Log.i(TAG, "woken by the panel: back to sleep");
-            screenOnAt = 0;   // once per wake-up
-            performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
-        }
-        return true;   // swallowed either way
+        if (!panelSinceScreenOn) Log.i(TAG, "panel key " + KeyEvent.keyCodeToString(event.getKeyCode()) + " swallowed");
+        panelSinceScreenOn = true;
+        return true;
     }
 
     @Override
